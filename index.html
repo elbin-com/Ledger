@@ -1,0 +1,893 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8"/>
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover"/>
+  <meta name="theme-color" content="#080e18"/>
+  <meta name="apple-mobile-web-app-capable" content="yes"/>
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent"/>
+  <meta name="apple-mobile-web-app-title" content="Ledger"/>
+  <meta name="mobile-web-app-capable" content="yes"/>
+  <title>Ledger — Personal Finance</title>
+  <link rel="manifest" href="manifest.json"/>
+  <link rel="apple-touch-icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'%3E%3Crect width='100' height='100' rx='22' fill='%23080e18'/%3E%3Ctext y='72' x='50' text-anchor='middle' font-size='60' font-family='Georgia,serif' fill='%23c9a84c'%3EL%3C/text%3E%3C/svg%3E"/>
+  <style>html,body{margin:0;padding:0;background:#080e18;}#root{min-height:100vh;}</style>
+</head>
+<body>
+<div id="root"></div>
+<script crossorigin src="https://unpkg.com/react@18/umd/react.production.min.js"></script>
+<script crossorigin src="https://unpkg.com/react-dom@18/umd/react-dom.production.min.js"></script>
+<script src="https://unpkg.com/prop-types@15/prop-types.min.js"></script>
+<script src="https://unpkg.com/recharts@2.12.7/umd/Recharts.js"></script>
+<script src="https://unpkg.com/@babel/standalone@7/babel.min.js"></script>
+<script type="text/babel" data-presets="react">
+const { useState, useEffect, useRef, useCallback } = React;
+const { PieChart, Pie, Cell, BarChart, Bar, XAxis, YAxis, Tooltip, ResponsiveContainer, LineChart, Line, AreaChart, Area } = Recharts;
+
+// ── Storage shim ────────────────────────────────────────────────────────────
+window.storage = {
+  get:(k)=>{ try{ const v=localStorage.getItem(k); if(v===null) return Promise.reject(new Error('nf')); return Promise.resolve({key:k,value:v}); }catch(e){return Promise.reject(e);} },
+  set:(k,v)=>{ try{ localStorage.setItem(k,v); return Promise.resolve({key:k,value:v}); }catch(e){return Promise.reject(e);} },
+};
+
+// ── Constants ───────────────────────────────────────────────────────────────
+const CATEGORIES = {
+  income: ["Salary","Freelance","Investments","Dividends","Rental","Other Income"],
+  expense:["Housing","Food","Transport","Healthcare","Entertainment","Shopping","Utilities","Education","Travel","Other"],
+};
+const CAT_COLORS = {
+  Salary:"#c9a84c",Freelance:"#e8c97a",Investments:"#a67c3b",Dividends:"#f0d98e",Rental:"#b8963e","Other Income":"#d4b06a",
+  Housing:"#4a7fa5",Food:"#6b9fbd",Transport:"#3d6b8a",Healthcare:"#5e8fb0",Entertainment:"#7aafc7",Shopping:"#2d5a78",Utilities:"#4f8aac",Education:"#8bbece",Travel:"#367a9e",Other:"#5595b5",
+};
+const INV_COLORS = ["#c9a84c","#4a7fa5","#5aaa7a","#a67c3b","#c0574a","#7aafc7","#9b7ed4","#e8906b"];
+const MONTHS = ["Jan","Feb","Mar","Apr","May","Jun","Jul","Aug","Sep","Oct","Nov","Dec"];
+
+const CURRENCIES = [
+  {code:"USD",symbol:"$",name:"US Dollar"},{code:"EUR",symbol:"€",name:"Euro"},
+  {code:"GBP",symbol:"£",name:"British Pound"},{code:"JPY",symbol:"¥",name:"Japanese Yen"},
+  {code:"MYR",symbol:"RM",name:"Malaysian Ringgit"},{code:"AUD",symbol:"A$",name:"Australian Dollar"},
+  {code:"CAD",symbol:"C$",name:"Canadian Dollar"},{code:"CHF",symbol:"Fr",name:"Swiss Franc"},
+  {code:"CNY",symbol:"¥",name:"Chinese Yuan"},{code:"INR",symbol:"₹",name:"Indian Rupee"},
+  {code:"SGD",symbol:"S$",name:"Singapore Dollar"},{code:"HKD",symbol:"HK$",name:"Hong Kong Dollar"},
+  {code:"KRW",symbol:"₩",name:"South Korean Won"},{code:"BRL",symbol:"R$",name:"Brazilian Real"},
+  {code:"MXN",symbol:"$",name:"Mexican Peso"},{code:"ZAR",symbol:"R",name:"South African Rand"},
+  {code:"AED",symbol:"د.إ",name:"UAE Dirham"},{code:"SAR",symbol:"﷼",name:"Saudi Riyal"},
+  {code:"THB",symbol:"฿",name:"Thai Baht"},{code:"IDR",symbol:"Rp",name:"Indonesian Rupiah"},
+];
+const ACCENT_PRESETS = [
+  {name:"Gold",value:"#c9a84c"},{name:"Emerald",value:"#4caf82"},{name:"Sky",value:"#4a9fd4"},
+  {name:"Rose",value:"#d4606a"},{name:"Violet",value:"#8b7ed4"},{name:"Coral",value:"#d4845a"},
+];
+const DARK  = { bg:"#080e18",surface:"#0d1520",sidebar:"#060b14",border:"#1a2535",inputBg:"#0a1220",text:"#e8dcc8",sub:"#a0aab8",muted:"#3d4555",green:"#5aaa7a",red:"#c0574a",blue:"#4a7fa5",progressBg:"#101c2c",tooltipBg:"#111827" };
+const LIGHT = { bg:"#f4f1eb",surface:"#ffffff",sidebar:"#faf8f3",border:"#e0d9cc",inputBg:"#f9f7f2",text:"#1a1510",sub:"#5a5248",muted:"#9a9088",green:"#2d8a57",red:"#c0574a",blue:"#2d6fa5",progressBg:"#e8e2d8",tooltipBg:"#ffffff" };
+
+const DEFAULT_BUDGETS = {Housing:1500,Food:600,Transport:300,Healthcare:200,Entertainment:150,Shopping:300,Utilities:200,Education:100,Travel:200,Other:100};
+const DEFAULT_GOALS   = [{id:"sg1",name:"Emergency Fund",target:10000,current:3500,color:"#c9a84c"},{id:"sg2",name:"Vacation",target:3000,current:800,color:"#4a7fa5"}];
+const DEFAULT_WATCHLIST = ["AAPL","MSFT","GOOGL","TSLA"];
+
+const uid = ()=>Math.random().toString(36).slice(2)+Date.now().toString(36);
+
+function useIsMobile() {
+  const [m,setM] = useState(window.innerWidth<768);
+  useEffect(()=>{ const h=()=>setM(window.innerWidth<768); window.addEventListener("resize",h); return()=>window.removeEventListener("resize",h); },[]);
+  return m;
+}
+
+const TABS = [
+  {id:"dashboard",   label:"Overview",     icon:"⬡"},
+  {id:"transactions",label:"Transactions", icon:"⇄"},
+  {id:"budget",      label:"Budget",       icon:"◈"},
+  {id:"savings",     label:"Savings",      icon:"◎"},
+  {id:"portfolio",   label:"Portfolio",    icon:"◆"},
+  {id:"markets",     label:"Markets",      icon:"📈"},
+  {id:"settings",    label:"Settings",     icon:"⚙"},
+];
+
+// ── APP ─────────────────────────────────────────────────────────────────────
+function App() {
+  const isMobile = useIsMobile();
+  const [darkMode,setDarkMode]   = useState(true);
+  const [accent,setAccent]       = useState("#c9a84c");
+  const [currency,setCurrency]   = useState("USD");
+  const [tab,setTab]             = useState("dashboard");
+  const [transactions,setTransactions] = useState([]);
+  const [budgets,setBudgets]           = useState(DEFAULT_BUDGETS);
+  const [goals,setGoals]               = useState(DEFAULT_GOALS);
+  const [investments,setInvestments]   = useState([]);
+  const [watchlist,setWatchlist]       = useState(DEFAULT_WATCHLIST);
+  const [loaded,setLoaded]             = useState(false);
+  const now = new Date();
+  const [filterM,setFilterM] = useState(now.getMonth());
+  const [filterY,setFilterY] = useState(now.getFullYear());
+  const [showTx,setShowTx]   = useState(false);
+  const [showGoal,setShowGoal] = useState(false);
+  const [showInv,setShowInv]   = useState(false);
+  const [txF,setTxF]   = useState({type:"expense",amount:"",category:"Food",description:"",date:now.toISOString().slice(0,10)});
+  const [goalF,setGoalF]= useState({name:"",target:"",current:"",color:"#c9a84c"});
+  const [invF,setInvF]  = useState({name:"",ticker:"",shares:"",avgPrice:"",currentPrice:""});
+
+  const T = darkMode ? DARK : LIGHT;
+  const currencyInfo = CURRENCIES.find(c=>c.code===currency)||CURRENCIES[0];
+  const fmt  = n => new Intl.NumberFormat("en-US",{style:"currency",currency:currencyInfo.code,minimumFractionDigits:2}).format(n||0);
+  const fmtS = n => { const v=Math.abs(n||0); const s=(n<0?"-":"")+currencyInfo.symbol; return s+(v>=1e6?(v/1e6).toFixed(1)+"M":v>=1e3?(v/1e3).toFixed(1)+"k":v.toFixed(0)); };
+
+  useEffect(()=>{
+    (async()=>{
+      try {
+        const keys = ["fv5:tx","fv5:bud","fv5:goals","fv5:inv","fv5:dark","fv5:accent","fv5:currency","fv5:watchlist"];
+        const res  = await Promise.all(keys.map(k=>window.storage.get(k).catch(()=>null)));
+        const [t,b,g,i,dm,ac,cu,wl] = res;
+        if(t)  setTransactions(JSON.parse(t.value));
+        if(b)  setBudgets(JSON.parse(b.value));
+        if(g)  setGoals(JSON.parse(g.value));
+        if(i)  setInvestments(JSON.parse(i.value));
+        if(dm) setDarkMode(dm.value==="1");
+        if(ac) setAccent(ac.value);
+        if(cu) setCurrency(cu.value);
+        if(wl) setWatchlist(JSON.parse(wl.value));
+      } catch(e){}
+      setLoaded(true);
+    })();
+  },[]);
+
+  useEffect(()=>{ if(loaded) window.storage.set("fv5:tx",JSON.stringify(transactions)).catch(()=>{}); },[transactions,loaded]);
+  useEffect(()=>{ if(loaded) window.storage.set("fv5:bud",JSON.stringify(budgets)).catch(()=>{}); },[budgets,loaded]);
+  useEffect(()=>{ if(loaded) window.storage.set("fv5:goals",JSON.stringify(goals)).catch(()=>{}); },[goals,loaded]);
+  useEffect(()=>{ if(loaded) window.storage.set("fv5:inv",JSON.stringify(investments)).catch(()=>{}); },[investments,loaded]);
+  useEffect(()=>{ if(loaded) window.storage.set("fv5:dark",darkMode?"1":"0").catch(()=>{}); },[darkMode,loaded]);
+  useEffect(()=>{ if(loaded) window.storage.set("fv5:accent",accent).catch(()=>{}); },[accent,loaded]);
+  useEffect(()=>{ if(loaded) window.storage.set("fv5:currency",currency).catch(()=>{}); },[currency,loaded]);
+  useEffect(()=>{ if(loaded) window.storage.set("fv5:watchlist",JSON.stringify(watchlist)).catch(()=>{}); },[watchlist,loaded]);
+
+  const filteredTx = transactions.filter(tx=>{ const d=new Date(tx.date); return d.getMonth()===filterM&&d.getFullYear()===filterY; });
+  const income  = filteredTx.filter(t=>t.type==="income").reduce((s,t)=>s+t.amount,0);
+  const expense = filteredTx.filter(t=>t.type==="expense").reduce((s,t)=>s+t.amount,0);
+  const net     = income-expense;
+  const expCat  = Object.entries(filteredTx.filter(t=>t.type==="expense").reduce((a,t)=>{a[t.category]=(a[t.category]||0)+t.amount;return a},{})).map(([name,value])=>({name,value}));
+  const trendData = Array.from({length:6},(_,i)=>{
+    const d=new Date(filterY,filterM-5+i,1),m=d.getMonth(),y=d.getFullYear();
+    const txs=transactions.filter(t=>{ const td=new Date(t.date); return td.getMonth()===m&&td.getFullYear()===y; });
+    return {month:MONTHS[m],inc:txs.filter(t=>t.type==="income").reduce((s,t)=>s+t.amount,0),exp:txs.filter(t=>t.type==="expense").reduce((s,t)=>s+t.amount,0)};
+  });
+  const portVal  = investments.reduce((s,i)=>s+i.shares*i.currentPrice,0);
+  const portCost = investments.reduce((s,i)=>s+i.shares*i.avgPrice,0);
+  const portGain = portVal-portCost;
+  const totalSaved = goals.reduce((s,g)=>s+g.current,0);
+
+  const saveTx = ()=>{ if(!txF.amount||!txF.date) return; setTransactions(p=>[{...txF,amount:parseFloat(txF.amount),id:uid()},...p]); setTxF({type:"expense",amount:"",category:"Food",description:"",date:now.toISOString().slice(0,10)}); setShowTx(false); };
+  const saveGoal = ()=>{ if(!goalF.name||!goalF.target) return; setGoals(p=>[...p,{...goalF,id:uid(),target:parseFloat(goalF.target),current:parseFloat(goalF.current)||0}]); setGoalF({name:"",target:"",current:"",color:"#c9a84c"}); setShowGoal(false); };
+  const saveInv  = ()=>{ if(!invF.name||!invF.shares||!invF.avgPrice||!invF.currentPrice) return; setInvestments(p=>[...p,{...invF,id:uid(),shares:parseFloat(invF.shares),avgPrice:parseFloat(invF.avgPrice),currentPrice:parseFloat(invF.currentPrice)}]); setInvF({name:"",ticker:"",shares:"",avgPrice:"",currentPrice:""}); setShowInv(false); };
+
+  if(!loaded) return <div style={{background:T.bg,minHeight:"100vh",display:"flex",alignItems:"center",justifyContent:"center",fontFamily:"'DM Serif Display',Georgia,serif",color:accent,fontSize:"1.1rem"}}>Loading Ledger…</div>;
+
+  // ── Shared styles / components ───────────────────────────────────────────
+  const CS = (x)=>({background:T.surface,border:`1px solid ${x?.ac||T.border}`,borderRadius:14,padding:16,...(x||{})});
+  const LS  = {fontSize:10,color:T.muted,letterSpacing:"0.09em",textTransform:"uppercase",fontFamily:"'DM Mono',monospace",marginBottom:5};
+  const IS  = {width:"100%",background:T.inputBg,border:`1px solid ${T.border}`,borderRadius:8,padding:"10px 12px",color:T.text,fontFamily:"'DM Mono',monospace",fontSize:14,boxSizing:"border-box",outline:"none"};
+  const SS  = {...IS,appearance:"none"};
+
+  const Lbl = ({c})=><div style={LS}>{c}</div>;
+  const BigN= ({v,col})=><div style={{fontFamily:"'DM Serif Display',Georgia,serif",color:col||T.text,fontSize:"1.45rem"}}>{v}</div>;
+  const Pill= ({c,col})=>{ const k=col||T.blue; return <span style={{fontSize:11,padding:"2px 9px",borderRadius:20,background:k+"20",color:k,border:`1px solid ${k}40`,fontFamily:"'DM Mono',monospace",whiteSpace:"nowrap",display:"inline-block"}}>{c}</span>; };
+  const PBar= ({pct,col,h=6})=><div style={{height:h,background:T.progressBg,borderRadius:h,overflow:"hidden"}}><div style={{height:"100%",width:`${Math.min(100,pct||0)}%`,background:col,borderRadius:h,transition:"width .5s ease"}}/></div>;
+  const PBtn= ({c,fn,full})=><button onClick={fn} style={{background:accent,color:darkMode?"#080e18":"#fff",border:"none",padding:"11px 20px",borderRadius:9,cursor:"pointer",fontFamily:"'DM Mono',monospace",fontSize:13,fontWeight:700,width:full?"100%":undefined}}>{c}</button>;
+  const GBtn= ({c,fn})=><button onClick={fn} style={{background:"transparent",color:T.sub,border:`1px solid ${T.border}`,padding:"11px 20px",borderRadius:9,cursor:"pointer",fontFamily:"'DM Mono',monospace",fontSize:13}}>{c}</button>;
+  const FI  = ({lbl,val,fn,type="text",ph})=><div>{lbl&&<div style={LS}>{lbl}</div>}<input type={type} value={val} onChange={fn} placeholder={ph} style={IS}/></div>;
+  const FS  = ({lbl,val,fn,opts})=><div>{lbl&&<div style={LS}>{lbl}</div>}<select value={val} onChange={fn} style={SS}>{opts.map(o=><option key={o} value={o} style={{background:T.surface}}>{o}</option>)}</select></div>;
+  const AddBtn = ({lbl,fn})=><button onClick={fn} style={{background:accent,color:darkMode?"#080e18":"#fff",border:"none",borderRadius:7,padding:"6px 14px",fontFamily:"'DM Mono',monospace",fontSize:12,fontWeight:700,cursor:"pointer",whiteSpace:"nowrap"}}>+ {lbl}</button>;
+
+  function Modal({open,onClose,title,children}) {
+    if(!open) return null;
+    return (
+      <div onClick={onClose} style={{position:"fixed",inset:0,background:"rgba(0,0,0,.72)",backdropFilter:"blur(5px)",zIndex:200,display:"flex",alignItems:"flex-end",justifyContent:"center"}}>
+        <div onClick={e=>e.stopPropagation()} style={{background:T.surface,border:`1px solid ${T.border}`,borderRadius:"20px 20px 0 0",width:"100%",maxWidth:540,padding:"20px 20px 36px",animation:"slideUp .28s ease",maxHeight:"92vh",overflowY:"auto"}}>
+          <div style={{width:40,height:4,background:T.border,borderRadius:2,margin:"0 auto 18px"}}/>
+          <h3 style={{fontFamily:"'DM Serif Display',Georgia,serif",color:T.text,fontSize:"1.1rem",fontWeight:400,marginBottom:18}}>{title}</h3>
+          {children}
+        </div>
+      </div>
+    );
+  }
+
+  const MonthPicker = ()=>(
+    <div style={{display:"flex",gap:8}}>
+      {[{v:filterM,fn:e=>setFilterM(+e.target.value),opts:MONTHS.map((m,i)=>({v:i,l:m}))},{v:filterY,fn:e=>setFilterY(+e.target.value),opts:[2023,2024,2025,2026].map(y=>({v:y,l:y}))}].map((s,i)=>(
+        <select key={i} value={s.v} onChange={s.fn} style={{flex:1,background:T.surface,border:`1px solid ${T.border}`,color:T.sub,padding:"8px 12px",borderRadius:8,fontFamily:"'DM Mono',monospace",fontSize:13,outline:"none"}}>
+          {s.opts.map(o=><option key={o.v} value={o.v} style={{background:T.surface}}>{o.l}</option>)}
+        </select>
+      ))}
+    </div>
+  );
+
+  // ════════════════════════════════════════════════════════════════════════
+  // MARKETS PAGE
+  // ════════════════════════════════════════════════════════════════════════
+  function Markets() {
+    const [metals,setMetals]         = useState(null);
+    const [metalsErr,setMetalsErr]   = useState(false);
+    const [stocks,setStocks]         = useState({});
+    const [stocksLoading,setStocksLoading] = useState(false);
+    const [news,setNews]             = useState([]);
+    const [newsLoading,setNewsLoading] = useState(false);
+    const [newTicker,setNewTicker]   = useState("");
+    const [lastRefresh,setLastRefresh] = useState(null);
+    const [metalHistory,setMetalHistory] = useState({gold:[],silver:[]});
+
+    // ── Fetch metals ─────────────────────────────────────────────────────
+    const fetchMetals = useCallback(async()=>{
+      try {
+        // metals.live returns {gold, silver, platinum, palladium} in USD/troy oz
+        const r = await fetch("https://metals.live/api/spot");
+        if(!r.ok) throw new Error("metals err");
+        const d = await r.json();
+        // d is array of objects like {gold: 2345.67} or direct object
+        let gold, silver;
+        if(Array.isArray(d)) {
+          // flatten array of objects
+          const flat = Object.assign({},...d);
+          gold   = flat.gold   || flat.XAU;
+          silver = flat.silver || flat.XAG;
+        } else {
+          gold   = d.gold   || d.XAU;
+          silver = d.silver || d.XAG;
+        }
+        if(gold && silver) {
+          setMetals({gold:parseFloat(gold), silver:parseFloat(silver), ts:Date.now()});
+          setMetalsErr(false);
+          setMetalHistory(prev=>({
+            gold:   [...prev.gold.slice(-23),   {t:new Date().toLocaleTimeString([],{hour:"2-digit",minute:"2-digit"}), v:parseFloat(gold)}],
+            silver: [...prev.silver.slice(-23), {t:new Date().toLocaleTimeString([],{hour:"2-digit",minute:"2-digit"}), v:parseFloat(silver)}],
+          }));
+        } else {
+          throw new Error("no data");
+        }
+      } catch(e) {
+        setMetalsErr(true);
+        // fallback: show realistic demo values with a note
+        setMetals({gold:2650.40, silver:30.85, ts:Date.now(), demo:true});
+      }
+    },[]);
+
+    // ── Fetch stocks via corsproxy.io → Yahoo Finance ────────────────────
+    const fetchStocks = useCallback(async(tickers)=>{
+      if(!tickers.length) return;
+      setStocksLoading(true);
+      const results = {};
+      await Promise.all(tickers.map(async ticker=>{
+        try {
+          const url = `https://corsproxy.io/?${encodeURIComponent(`https://query1.finance.yahoo.com/v8/finance/chart/${ticker}?interval=1d&range=5d`)}`;
+          const r = await fetch(url);
+          const d = await r.json();
+          const meta   = d?.chart?.result?.[0]?.meta;
+          const quotes = d?.chart?.result?.[0]?.indicators?.quote?.[0];
+          const closes = d?.chart?.result?.[0]?.timestamp;
+          if(meta) {
+            const price  = meta.regularMarketPrice || meta.previousClose;
+            const prev   = meta.chartPreviousClose || meta.previousClose;
+            const change = price - prev;
+            const pct    = prev ? (change/prev)*100 : 0;
+            // build mini sparkline from last 5 closes
+            const sparkData = quotes?.close?.filter(Boolean).map((v,i)=>({i,v})) || [];
+            results[ticker] = { price, change, pct, name:meta.shortName||ticker, currency:meta.currency||"USD", sparkData, ok:true };
+          }
+        } catch(e) {
+          results[ticker] = { price:null, change:null, pct:null, name:ticker, ok:false };
+        }
+      }));
+      setStocks(prev=>({...prev,...results}));
+      setStocksLoading(false);
+      setLastRefresh(new Date());
+    },[]);
+
+    // ── Fetch news via rss2json ──────────────────────────────────────────
+    const fetchNews = useCallback(async()=>{
+      setNewsLoading(true);
+      try {
+        const rss = "https://feeds.finance.yahoo.com/rss/2.0/headline?s=gold,silver,stocks&region=US&lang=en-US";
+        const url = `https://api.rss2json.com/v1/api.json?rss_url=${encodeURIComponent(rss)}&count=10`;
+        const r = await fetch(url);
+        const d = await r.json();
+        if(d.items) setNews(d.items.slice(0,10));
+      } catch(e) {
+        // fallback static headlines
+        setNews([
+          {title:"Gold hits record highs amid central bank buying surge", pubDate:"2025-03-05", link:"#"},
+          {title:"Silver demand rises on solar panel manufacturing boom", pubDate:"2025-03-05", link:"#"},
+          {title:"Fed signals cautious approach to rate cuts in 2025", pubDate:"2025-03-04", link:"#"},
+          {title:"Global equity markets rebound after inflation data", pubDate:"2025-03-04", link:"#"},
+          {title:"Precious metals outperform equities in Q1 2025", pubDate:"2025-03-03", link:"#"},
+        ]);
+      }
+      setNewsLoading(false);
+    },[]);
+
+    useEffect(()=>{
+      fetchMetals();
+      fetchStocks(watchlist);
+      fetchNews();
+      // auto-refresh metals every 60s
+      const interval = setInterval(()=>{ fetchMetals(); fetchStocks(watchlist); }, 60000);
+      return ()=>clearInterval(interval);
+    },[]);
+
+    const addTicker = ()=>{
+      const t = newTicker.trim().toUpperCase();
+      if(!t || watchlist.includes(t)) return;
+      const updated = [...watchlist, t];
+      setWatchlist(updated);
+      fetchStocks([t]);
+      setNewTicker("");
+    };
+
+    const removeTicker = (t)=>{ setWatchlist(p=>p.filter(x=>x!==t)); };
+
+    const metalFmt = (n)=>`$${n?.toLocaleString("en-US",{minimumFractionDigits:2,maximumFractionDigits:2})||"—"}`;
+
+    return (
+      <div style={{display:"flex",flexDirection:"column",gap:16}}>
+
+        {/* ── Header strip */}
+        <div style={{...CS(),display:"flex",justifyContent:"space-between",alignItems:"center",flexWrap:"wrap",gap:8}}>
+          <div>
+            <div style={LS}>Live Markets</div>
+            <div style={{fontFamily:"'DM Mono',monospace",fontSize:11,color:T.muted}}>
+              {lastRefresh ? `Updated ${lastRefresh.toLocaleTimeString([],{hour:"2-digit",minute:"2-digit"})}` : "Fetching live data…"}
+            </div>
+          </div>
+          <button onClick={()=>{ fetchMetals(); fetchStocks(watchlist); fetchNews(); setLastRefresh(new Date()); }}
+            style={{background:accent+"22",color:accent,border:`1px solid ${accent}44`,borderRadius:8,padding:"7px 14px",fontFamily:"'DM Mono',monospace",fontSize:12,cursor:"pointer"}}>
+            ↻ Refresh
+          </button>
+        </div>
+
+        {/* ── GOLD & SILVER ────────────────────────────────────────────── */}
+        <div style={{display:"grid",gridTemplateColumns:"1fr 1fr",gap:12}}>
+          {[
+            {key:"gold",   label:"Gold",   symbol:"Au", color:"#c9a84c", unit:"per troy oz"},
+            {key:"silver", label:"Silver", symbol:"Ag", color:"#a8b8c8", unit:"per troy oz"},
+          ].map(m=>{
+            const price = metals?.[m.key];
+            const hist  = metalHistory[m.key];
+            const prev  = hist.length>1 ? hist[hist.length-2]?.v : price;
+            const chg   = price && prev ? price - prev : 0;
+            const up    = chg >= 0;
+            return (
+              <div key={m.key} style={{...CS({ac:m.color+"44"}),borderTop:`3px solid ${m.color}`}}>
+                <div style={{display:"flex",justifyContent:"space-between",alignItems:"flex-start",marginBottom:6}}>
+                  <div>
+                    <div style={{fontFamily:"'DM Serif Display',Georgia,serif",color:m.color,fontSize:"1rem"}}>{m.label}</div>
+                    <div style={{fontFamily:"'DM Mono',monospace",fontSize:10,color:T.muted}}>{m.symbol} · USD/oz</div>
+                  </div>
+                  <div style={{fontFamily:"'DM Mono',monospace",fontSize:10,color:T.muted,textAlign:"right"}}>
+                    {metals?.demo && <div style={{color:"#f0a040",fontSize:9}}>DEMO</div>}
+                  </div>
+                </div>
+                <div style={{fontFamily:"'DM Serif Display',Georgia,serif",color:T.text,fontSize:"1.4rem",marginBottom:4}}>
+                  {price ? metalFmt(price) : <span style={{color:T.muted,fontSize:"1rem"}}>Loading…</span>}
+                </div>
+                {hist.length>1 && (
+                  <div style={{fontFamily:"'DM Mono',monospace",fontSize:11,color:up?T.green:T.red,marginBottom:8}}>
+                    {up?"▲":"▼"} {Math.abs(chg).toFixed(2)} ({prev?(Math.abs(chg/prev)*100).toFixed(2):"0.00"}%)
+                  </div>
+                )}
+                {hist.length>2 && (
+                  <ResponsiveContainer width="100%" height={50}>
+                    <AreaChart data={hist} margin={{top:2,right:0,bottom:0,left:0}}>
+                      <defs>
+                        <linearGradient id={`g${m.key}`} x1="0" y1="0" x2="0" y2="1">
+                          <stop offset="5%" stopColor={m.color} stopOpacity={0.3}/>
+                          <stop offset="95%" stopColor={m.color} stopOpacity={0}/>
+                        </linearGradient>
+                      </defs>
+                      <Area type="monotone" dataKey="v" stroke={m.color} strokeWidth={1.5} fill={`url(#g${m.key})`} dot={false}/>
+                    </AreaChart>
+                  </ResponsiveContainer>
+                )}
+                <div style={{fontFamily:"'DM Mono',monospace",fontSize:10,color:T.muted,marginTop:4}}>{m.unit}</div>
+              </div>
+            );
+          })}
+        </div>
+
+        {/* ── STOCK WATCHLIST ───────────────────────────────────────────── */}
+        <div style={CS()}>
+          <div style={{display:"flex",justifyContent:"space-between",alignItems:"center",marginBottom:14}}>
+            <div style={LS}>Stock Watchlist</div>
+            {stocksLoading && <div style={{fontFamily:"'DM Mono',monospace",fontSize:10,color:T.muted}}>Loading…</div>}
+          </div>
+
+          {/* Add ticker */}
+          <div style={{display:"flex",gap:8,marginBottom:14}}>
+            <input value={newTicker} onChange={e=>setNewTicker(e.target.value.toUpperCase())}
+              onKeyDown={e=>e.key==="Enter"&&addTicker()}
+              placeholder="Add ticker e.g. NVDA"
+              style={{...IS,flex:1,padding:"9px 12px"}}/>
+            <button onClick={addTicker} style={{background:accent,color:darkMode?"#080e18":"#fff",border:"none",padding:"9px 16px",borderRadius:8,fontFamily:"'DM Mono',monospace",fontSize:13,fontWeight:700,cursor:"pointer"}}>Add</button>
+          </div>
+
+          {watchlist.length===0
+            ? <div style={{color:T.muted,fontFamily:"'DM Mono',monospace",fontSize:13,textAlign:"center",padding:"20px 0",opacity:.5}}>Add a ticker above to start tracking</div>
+            : watchlist.map(ticker=>{
+              const s = stocks[ticker];
+              const up = s?.change >= 0;
+              return (
+                <div key={ticker} style={{display:"flex",alignItems:"center",gap:10,padding:"11px 0",borderBottom:`1px solid ${T.bg}`}}>
+                  {/* Sparkline */}
+                  <div style={{width:50,height:30,flexShrink:0}}>
+                    {s?.sparkData?.length>1 ? (
+                      <ResponsiveContainer width="100%" height={30}>
+                        <LineChart data={s.sparkData} margin={{top:2,right:0,bottom:2,left:0}}>
+                          <Line type="monotone" dataKey="v" stroke={s.ok?(up?T.green:T.red):"#3d4555"} strokeWidth={1.5} dot={false}/>
+                        </LineChart>
+                      </ResponsiveContainer>
+                    ) : (
+                      <div style={{width:50,height:30,background:T.progressBg,borderRadius:4}}/>
+                    )}
+                  </div>
+                  <div style={{flex:1,minWidth:0}}>
+                    <div style={{fontFamily:"'DM Mono',monospace",fontSize:13,color:T.text,fontWeight:500}}>{ticker}</div>
+                    <div style={{fontFamily:"'DM Mono',monospace",fontSize:10,color:T.muted,overflow:"hidden",textOverflow:"ellipsis",whiteSpace:"nowrap"}}>{s?.name||"—"}</div>
+                  </div>
+                  <div style={{textAlign:"right",flexShrink:0}}>
+                    {s?.price
+                      ? <>
+                          <div style={{fontFamily:"'DM Mono',monospace",fontSize:14,color:T.text}}>${s.price.toFixed(2)}</div>
+                          <div style={{fontFamily:"'DM Mono',monospace",fontSize:11,color:up?T.green:T.red}}>{up?"▲":"▼"} {Math.abs(s.change).toFixed(2)} ({Math.abs(s.pct).toFixed(2)}%)</div>
+                        </>
+                      : <div style={{fontFamily:"'DM Mono',monospace",fontSize:12,color:T.muted}}>{s?.ok===false?"Error":"—"}</div>
+                    }
+                  </div>
+                  <button onClick={()=>removeTicker(ticker)} style={{background:"transparent",border:"none",color:T.muted,cursor:"pointer",fontSize:14,padding:"4px 6px",opacity:.5,flexShrink:0}}>✕</button>
+                </div>
+              );
+            })
+          }
+          <div style={{fontFamily:"'DM Mono',monospace",fontSize:10,color:T.muted,marginTop:10,lineHeight:1.6}}>
+            ⚠ Stock prices are sourced from Yahoo Finance (15–20 min delayed). For informational purposes only.
+          </div>
+        </div>
+
+        {/* ── MARKET NEWS ───────────────────────────────────────────────── */}
+        <div style={CS()}>
+          <div style={{display:"flex",justifyContent:"space-between",alignItems:"center",marginBottom:14}}>
+            <div style={LS}>Market News</div>
+            {newsLoading && <div style={{fontFamily:"'DM Mono',monospace",fontSize:10,color:T.muted}}>Loading…</div>}
+          </div>
+          {news.length===0
+            ? <div style={{color:T.muted,fontFamily:"'DM Mono',monospace",fontSize:13,textAlign:"center",padding:"20px 0",opacity:.5}}>Loading headlines…</div>
+            : news.map((item,i)=>(
+              <a key={i} href={item.link||"#"} target="_blank" rel="noopener noreferrer"
+                style={{display:"block",padding:"11px 0",borderBottom:`1px solid ${T.bg}`,textDecoration:"none",cursor:"pointer"}}>
+                <div style={{fontFamily:"'DM Mono',monospace",fontSize:12,color:T.text,lineHeight:1.5,marginBottom:4}}>{item.title}</div>
+                <div style={{fontFamily:"'DM Mono',monospace",fontSize:10,color:T.muted}}>
+                  {item.pubDate ? new Date(item.pubDate).toLocaleDateString("en-US",{month:"short",day:"numeric",hour:"2-digit",minute:"2-digit"}) : ""}
+                </div>
+              </a>
+            ))
+          }
+        </div>
+
+      </div>
+    );
+  }
+
+  // ════════════════════════════════════════════════════════════════════════
+  // OTHER PAGES (unchanged)
+  // ════════════════════════════════════════════════════════════════════════
+  const Dashboard = ()=>(
+    <div style={{display:"flex",flexDirection:"column",gap:14}}>
+      <div style={{display:"grid",gridTemplateColumns:"1fr 1fr",gap:10}}>
+        {[["Income",fmtS(income),accent,"↑"],["Expenses",fmtS(expense),T.blue,"↓"],["Net",fmtS(net),net>=0?T.green:T.red,"◎"],["Portfolio",fmtS(portVal),"#a67c3b","◆"]].map(([l,v,c,ic],i)=>(
+          <div key={i} style={{...CS(),position:"relative",overflow:"hidden",paddingBottom:18}}>
+            <div style={{fontSize:10,color:T.muted,fontFamily:"'DM Mono',monospace",letterSpacing:"0.07em",marginBottom:6}}>{l}</div>
+            <div style={{fontFamily:"'DM Serif Display',Georgia,serif",color:c,fontSize:"1.35rem"}}>{v}</div>
+            <div style={{position:"absolute",bottom:0,left:0,right:0,height:3,background:c,opacity:.7}}/>
+            <div style={{position:"absolute",top:12,right:12,color:c,fontSize:"0.85rem",opacity:.4}}>{ic}</div>
+          </div>
+        ))}
+      </div>
+      <MonthPicker/>
+      <div style={CS()}>
+        <div style={LS}>6-Month Overview</div>
+        <ResponsiveContainer width="100%" height={155}>
+          <BarChart data={trendData} barGap={3} margin={{top:0,right:0,bottom:0,left:-20}}>
+            <XAxis dataKey="month" tick={{fill:T.muted,fontSize:10,fontFamily:"DM Mono"}} axisLine={false} tickLine={false}/>
+            <YAxis tick={{fill:T.muted,fontSize:10,fontFamily:"DM Mono"}} axisLine={false} tickLine={false} tickFormatter={v=>v>=1000?`${currencyInfo.symbol}${(v/1000).toFixed(0)}k`:`${currencyInfo.symbol}${v}`}/>
+            <Tooltip contentStyle={{background:T.tooltipBg,border:`1px solid ${T.border}`,borderRadius:8,fontFamily:"DM Mono",fontSize:12}} labelStyle={{color:accent}} itemStyle={{color:T.sub}}/>
+            <Bar dataKey="inc" fill={accent} radius={[3,3,0,0]} name="Income"/>
+            <Bar dataKey="exp" fill={T.blue} radius={[3,3,0,0]} name="Expenses"/>
+          </BarChart>
+        </ResponsiveContainer>
+        <div style={{display:"flex",gap:16,justifyContent:"center",marginTop:8}}>
+          {[[accent,"Income"],[T.blue,"Expenses"]].map(([c,l])=>(
+            <div key={l} style={{display:"flex",alignItems:"center",gap:5,fontSize:11,color:T.muted,fontFamily:"'DM Mono',monospace"}}>
+              <div style={{width:8,height:8,background:c,borderRadius:2}}/>{l}
+            </div>
+          ))}
+        </div>
+      </div>
+      {expCat.length>0 && (
+        <div style={CS()}>
+          <div style={LS}>Expense Breakdown</div>
+          <div style={{display:"flex",gap:12,alignItems:"center"}}>
+            <ResponsiveContainer width={120} height={120}>
+              <PieChart>
+                <Pie data={expCat} cx="50%" cy="50%" innerRadius={35} outerRadius={58} paddingAngle={2} dataKey="value">
+                  {expCat.map((e,i)=><Cell key={i} fill={CAT_COLORS[e.name]||T.blue}/>)}
+                </Pie>
+                <Tooltip contentStyle={{background:T.tooltipBg,border:`1px solid ${T.border}`,borderRadius:8,fontFamily:"DM Mono",fontSize:11}} formatter={v=>fmt(v)}/>
+              </PieChart>
+            </ResponsiveContainer>
+            <div style={{flex:1,display:"flex",flexDirection:"column",gap:6}}>
+              {expCat.slice(0,5).map((e,i)=>(
+                <div key={i} style={{display:"flex",alignItems:"center",gap:7}}>
+                  <div style={{width:7,height:7,borderRadius:"50%",background:CAT_COLORS[e.name]||T.blue,flexShrink:0}}/>
+                  <span style={{flex:1,fontSize:12,color:T.sub,fontFamily:"'DM Mono',monospace",overflow:"hidden",textOverflow:"ellipsis",whiteSpace:"nowrap"}}>{e.name}</span>
+                  <span style={{fontSize:12,color:T.text,fontFamily:"'DM Mono',monospace"}}>{fmtS(e.value)}</span>
+                </div>
+              ))}
+            </div>
+          </div>
+        </div>
+      )}
+      <div style={CS()}>
+        <div style={{display:"flex",justifyContent:"space-between",alignItems:"center",marginBottom:12}}>
+          <div style={LS}>Recent Transactions</div>
+          <AddBtn lbl="Add" fn={()=>setShowTx(true)}/>
+        </div>
+        {filteredTx.length===0
+          ? <div style={{color:T.muted,fontFamily:"'DM Mono',monospace",fontSize:13,textAlign:"center",padding:"16px 0",opacity:.5}}>No transactions this month</div>
+          : filteredTx.slice(0,5).map(tx=>(
+            <div key={tx.id} style={{display:"flex",alignItems:"center",gap:10,padding:"9px 0",borderBottom:`1px solid ${T.bg}`}}>
+              <div style={{width:32,height:32,borderRadius:9,background:(CAT_COLORS[tx.category]||T.blue)+"18",display:"flex",alignItems:"center",justifyContent:"center",flexShrink:0}}>
+                <div style={{width:7,height:7,borderRadius:"50%",background:CAT_COLORS[tx.category]||T.blue}}/>
+              </div>
+              <div style={{flex:1,minWidth:0}}>
+                <div style={{fontSize:13,color:T.text,fontFamily:"'DM Mono',monospace",overflow:"hidden",textOverflow:"ellipsis",whiteSpace:"nowrap"}}>{tx.description||tx.category}</div>
+                <div style={{fontSize:11,color:T.muted,marginTop:1}}>{new Date(tx.date).toLocaleDateString("en-US",{month:"short",day:"numeric"})}</div>
+              </div>
+              <div style={{fontFamily:"'DM Mono',monospace",fontSize:13,color:tx.type==="income"?accent:T.blue,flexShrink:0}}>{tx.type==="income"?"+":"-"}{fmtS(tx.amount)}</div>
+            </div>
+          ))
+        }
+      </div>
+      {goals.length>0&&(
+        <div style={CS()}>
+          <div style={LS}>Savings Goals</div>
+          {goals.map(g=>(
+            <div key={g.id} style={{marginBottom:14}}>
+              <div style={{display:"flex",justifyContent:"space-between",marginBottom:6}}>
+                <span style={{fontSize:13,color:T.text,fontFamily:"'DM Mono',monospace"}}>{g.name}</span>
+                <span style={{fontFamily:"'DM Serif Display',Georgia,serif",color:g.color,fontSize:".95rem"}}>{Math.round((g.current/g.target)*100)}%</span>
+              </div>
+              <PBar pct={(g.current/g.target)*100} col={g.color}/>
+              <div style={{fontSize:11,color:T.muted,fontFamily:"'DM Mono',monospace",marginTop:4}}>{fmt(g.current)} of {fmt(g.target)}</div>
+            </div>
+          ))}
+        </div>
+      )}
+    </div>
+  );
+
+  const Transactions = ()=>(
+    <div style={{display:"flex",flexDirection:"column",gap:14}}>
+      <div style={{display:"flex",gap:8,flexWrap:"wrap",alignItems:"center"}}>
+        {[{v:filterM,fn:e=>setFilterM(+e.target.value),opts:MONTHS.map((m,i)=>({v:i,l:m}))},{v:filterY,fn:e=>setFilterY(+e.target.value),opts:[2023,2024,2025,2026].map(y=>({v:y,l:y}))}].map((s,i)=>(
+          <select key={i} value={s.v} onChange={s.fn} style={{flex:1,minWidth:80,background:T.surface,border:`1px solid ${T.border}`,color:T.sub,padding:"9px 12px",borderRadius:8,fontFamily:"'DM Mono',monospace",fontSize:13,outline:"none"}}>
+            {s.opts.map(o=><option key={o.v} value={o.v} style={{background:T.surface}}>{o.l}</option>)}
+          </select>
+        ))}
+        <AddBtn lbl="Add" fn={()=>setShowTx(true)}/>
+      </div>
+      <div style={{...CS(),display:"flex",justifyContent:"space-around",textAlign:"center"}}>
+        {[["Income",income,accent],["Expenses",expense,T.blue],["Net",net,net>=0?T.green:T.red]].map(([l,v,c])=>(
+          <div key={l}><div style={LS}>{l}</div><div style={{fontFamily:"'DM Serif Display',Georgia,serif",color:c,fontSize:"1.05rem"}}>{fmtS(v)}</div></div>
+        ))}
+      </div>
+      <div style={CS()}>
+        {filteredTx.length===0
+          ? <div style={{color:T.muted,fontFamily:"'DM Mono',monospace",fontSize:13,textAlign:"center",padding:"28px 0",opacity:.5}}>No transactions for {MONTHS[filterM]} {filterY}</div>
+          : filteredTx.map(tx=>(
+            <div key={tx.id} style={{display:"flex",alignItems:"center",gap:10,padding:"11px 0",borderBottom:`1px solid ${T.bg}`}}>
+              <div style={{width:36,height:36,borderRadius:10,background:(CAT_COLORS[tx.category]||T.blue)+"1a",display:"flex",alignItems:"center",justifyContent:"center",flexShrink:0}}>
+                <div style={{width:8,height:8,borderRadius:"50%",background:CAT_COLORS[tx.category]||T.blue}}/>
+              </div>
+              <div style={{flex:1,minWidth:0}}>
+                <div style={{fontSize:13,color:T.text,fontFamily:"'DM Mono',monospace",overflow:"hidden",textOverflow:"ellipsis",whiteSpace:"nowrap"}}>{tx.description||tx.category}</div>
+                <div style={{marginTop:3}}><Pill c={tx.category} col={CAT_COLORS[tx.category]||T.blue}/></div>
+              </div>
+              <div style={{textAlign:"right",flexShrink:0}}>
+                <div style={{fontFamily:"'DM Mono',monospace",fontSize:14,color:tx.type==="income"?accent:T.blue}}>{tx.type==="income"?"+":"-"}{fmt(tx.amount)}</div>
+                <div style={{fontSize:11,color:T.muted,marginTop:2}}>{new Date(tx.date).toLocaleDateString("en-US",{month:"short",day:"numeric"})}</div>
+              </div>
+              <button onClick={()=>setTransactions(p=>p.filter(t=>t.id!==tx.id))} style={{background:"transparent",border:"none",color:T.muted,cursor:"pointer",fontSize:15,padding:"4px 6px",flexShrink:0,opacity:.6}}>✕</button>
+            </div>
+          ))
+        }
+      </div>
+    </div>
+  );
+
+  const Budget = ()=>(
+    <div style={{display:"flex",flexDirection:"column",gap:12}}>
+      <MonthPicker/>
+      {Object.entries(budgets).map(([cat,limit])=>{
+        const spent=filteredTx.filter(t=>t.type==="expense"&&t.category===cat).reduce((s,t)=>s+t.amount,0);
+        const pct=limit>0?(spent/limit)*100:0,over=spent>limit&&limit>0;
+        return (
+          <div key={cat} style={CS()}>
+            <div style={{display:"flex",justifyContent:"space-between",alignItems:"center",marginBottom:8}}>
+              <Pill c={cat} col={CAT_COLORS[cat]||T.blue}/>
+              {over&&<span style={{fontFamily:"'DM Mono',monospace",fontSize:10,color:T.red,letterSpacing:".06em"}}>OVER BUDGET</span>}
+            </div>
+            <PBar pct={pct} col={over?T.red:(CAT_COLORS[cat]||T.blue)} h={7}/>
+            <div style={{display:"flex",justifyContent:"space-between",alignItems:"center",marginTop:8}}>
+              <div style={{fontFamily:"'DM Mono',monospace",fontSize:12,color:over?T.red:T.sub}}>{fmt(spent)} spent</div>
+              <div style={{display:"flex",alignItems:"center",gap:6,fontFamily:"'DM Mono',monospace",fontSize:12,color:T.muted}}>
+                Limit: <input type="number" value={limit} onChange={e=>setBudgets(p=>({...p,[cat]:parseFloat(e.target.value)||0}))} style={{width:80,background:"transparent",border:"none",borderBottom:`1px solid ${T.border}`,color:accent,fontFamily:"'DM Mono',monospace",fontSize:13,textAlign:"right",padding:"1px 0",outline:"none"}}/>
+              </div>
+            </div>
+            <div style={{fontFamily:"'DM Mono',monospace",fontSize:11,color:over?T.red:T.green,marginTop:4}}>{over?`${fmt(spent-limit)} over budget`:`${fmt(limit-spent)} remaining`}</div>
+          </div>
+        );
+      })}
+    </div>
+  );
+
+  const Savings = ()=>(
+    <div style={{display:"flex",flexDirection:"column",gap:14}}>
+      <div style={{...CS(),display:"flex",justifyContent:"space-between",alignItems:"center"}}>
+        <div><div style={LS}>Total Saved</div><BigN v={fmt(totalSaved)} col={accent}/></div>
+        <AddBtn lbl="Goal" fn={()=>setShowGoal(true)}/>
+      </div>
+      {goals.map(g=>{
+        const pct=Math.min(100,(g.current/g.target)*100);
+        return (
+          <div key={g.id} style={{...CS(),borderLeft:`3px solid ${g.color}`}}>
+            <div style={{display:"flex",justifyContent:"space-between",alignItems:"flex-start",marginBottom:10}}>
+              <div>
+                <div style={{fontFamily:"'DM Serif Display',Georgia,serif",color:g.color,fontSize:"1.05rem"}}>{g.name}</div>
+                <div style={{fontFamily:"'DM Mono',monospace",fontSize:11,color:T.muted,marginTop:2}}>Target: {fmt(g.target)}</div>
+              </div>
+              <div style={{display:"flex",gap:8,alignItems:"center"}}>
+                <div style={{fontFamily:"'DM Serif Display',Georgia,serif",color:T.text,fontSize:"1.3rem"}}>{Math.round(pct)}%</div>
+                <button onClick={()=>setGoals(p=>p.filter(x=>x.id!==g.id))} style={{background:"transparent",border:"none",color:T.muted,cursor:"pointer",fontSize:14,opacity:.6}}>✕</button>
+              </div>
+            </div>
+            <PBar pct={pct} col={g.color} h={8}/>
+            <div style={{display:"flex",justifyContent:"space-between",alignItems:"center",marginTop:10}}>
+              <div style={{fontFamily:"'DM Mono',monospace",fontSize:11,color:pct>=100?T.green:T.muted}}>{pct>=100?"✓ Goal reached!":fmt(g.target-g.current)+" to go"}</div>
+              <div style={{display:"flex",alignItems:"center",gap:5,fontFamily:"'DM Mono',monospace",fontSize:12,color:T.muted}}>
+                Saved: <input type="number" value={g.current} onChange={e=>setGoals(p=>p.map(x=>x.id===g.id?{...x,current:Math.min(x.target,Math.max(0,parseFloat(e.target.value)||0))}:x))}
+                  style={{width:90,background:"transparent",border:"none",borderBottom:`1px solid ${g.color}66`,color:g.color,fontFamily:"'DM Mono',monospace",fontSize:13,textAlign:"right",padding:"1px 0",outline:"none"}}/>
+              </div>
+            </div>
+          </div>
+        );
+      })}
+    </div>
+  );
+
+  const Portfolio = ()=>(
+    <div style={{display:"flex",flexDirection:"column",gap:14}}>
+      <div style={CS()}>
+        <div style={{display:"flex",justifyContent:"space-between",alignItems:"flex-start"}}>
+          <div><div style={LS}>Portfolio Value</div><BigN v={fmt(portVal)} col={accent}/>
+            <div style={{fontFamily:"'DM Mono',monospace",fontSize:13,color:portGain>=0?T.green:T.red,marginTop:4}}>{portGain>=0?"+":""}{fmt(portGain)} ({portCost>0?((portGain/portCost)*100).toFixed(2):"0.00"}%)</div>
+          </div>
+          <AddBtn lbl="Add" fn={()=>setShowInv(true)}/>
+        </div>
+      </div>
+      {investments.length===0
+        ? <div style={{...CS(),color:T.muted,fontFamily:"'DM Mono',monospace",fontSize:13,textAlign:"center",padding:"32px 0",opacity:.5}}>No positions yet.</div>
+        : investments.map((inv,i)=>{
+          const val=inv.shares*inv.currentPrice,cost=inv.shares*inv.avgPrice,gain=val-cost,pct=cost>0?((gain/cost)*100).toFixed(2):"0.00";
+          return (
+            <div key={inv.id} style={{...CS(),borderLeft:`3px solid ${INV_COLORS[i%8]}`}}>
+              <div style={{display:"flex",justifyContent:"space-between",alignItems:"flex-start",marginBottom:10}}>
+                <div><div style={{fontFamily:"'DM Serif Display',Georgia,serif",color:T.text,fontSize:"1rem"}}>{inv.name}</div>{inv.ticker&&<Pill c={inv.ticker} col={INV_COLORS[i%8]}/>}</div>
+                <button onClick={()=>setInvestments(p=>p.filter(x=>x.id!==inv.id))} style={{background:"transparent",border:"none",color:T.muted,cursor:"pointer",fontSize:14,opacity:.6}}>✕</button>
+              </div>
+              <div style={{display:"grid",gridTemplateColumns:"1fr 1fr 1fr",gap:10,marginBottom:10}}>
+                {[["Shares",inv.shares],["Avg $",fmt(inv.avgPrice)],["Value",fmt(val)]].map(([l,v])=>(
+                  <div key={l}><div style={LS}>{l}</div><div style={{fontFamily:"'DM Mono',monospace",fontSize:12,color:T.text}}>{v}</div></div>
+                ))}
+              </div>
+              <div style={{display:"flex",justifyContent:"space-between",alignItems:"center"}}>
+                <div style={{fontFamily:"'DM Mono',monospace",fontSize:13,color:gain>=0?T.green:T.red}}>{gain>=0?"+":""}{fmt(gain)} ({gain>=0?"+":""}{pct}%)</div>
+                <div style={{display:"flex",alignItems:"center",gap:5,fontFamily:"'DM Mono',monospace",fontSize:12,color:T.muted}}>
+                  Price: <input type="number" value={inv.currentPrice} onChange={e=>setInvestments(p=>p.map(x=>x.id===inv.id?{...x,currentPrice:parseFloat(e.target.value)||x.currentPrice}:x))}
+                    style={{width:80,background:"transparent",border:"none",borderBottom:`1px solid ${INV_COLORS[i%8]}66`,color:INV_COLORS[i%8],fontFamily:"'DM Mono',monospace",fontSize:13,textAlign:"right",padding:"1px 0",outline:"none"}}/>
+                </div>
+              </div>
+            </div>
+          );
+        })
+      }
+      {investments.length>0&&(
+        <div style={CS()}>
+          <div style={LS}>Allocation</div>
+          <div style={{display:"flex",gap:14,alignItems:"center"}}>
+            <ResponsiveContainer width={110} height={110}>
+              <PieChart>
+                <Pie data={investments.map(inv=>({name:inv.ticker||inv.name,value:inv.shares*inv.currentPrice}))} cx="50%" cy="50%" innerRadius={32} outerRadius={54} paddingAngle={2} dataKey="value">
+                  {investments.map((_,i)=><Cell key={i} fill={INV_COLORS[i%8]}/>)}
+                </Pie>
+                <Tooltip contentStyle={{background:T.tooltipBg,border:`1px solid ${T.border}`,borderRadius:8,fontFamily:"DM Mono",fontSize:11}} formatter={v=>fmt(v)}/>
+              </PieChart>
+            </ResponsiveContainer>
+            <div style={{flex:1}}>
+              {investments.map((inv,i)=>(
+                <div key={inv.id} style={{display:"flex",alignItems:"center",gap:7,marginBottom:7}}>
+                  <div style={{width:7,height:7,borderRadius:"50%",background:INV_COLORS[i%8],flexShrink:0}}/>
+                  <span style={{flex:1,fontSize:12,color:T.sub,fontFamily:"'DM Mono',monospace",overflow:"hidden",textOverflow:"ellipsis",whiteSpace:"nowrap"}}>{inv.ticker||inv.name}</span>
+                  <span style={{fontSize:11,color:T.muted,fontFamily:"'DM Mono',monospace"}}>{portVal>0?((inv.shares*inv.currentPrice/portVal)*100).toFixed(0):0}%</span>
+                </div>
+              ))}
+            </div>
+          </div>
+        </div>
+      )}
+    </div>
+  );
+
+  const Settings = ()=>(
+    <div style={{display:"flex",flexDirection:"column",gap:16}}>
+      <div style={CS()}>
+        <div style={LS}>Appearance</div>
+        <div style={{display:"flex",justifyContent:"space-between",alignItems:"center",marginBottom:18}}>
+          <div><div style={{color:T.text,fontFamily:"'DM Mono',monospace",fontSize:13}}>Theme</div><div style={{color:T.muted,fontFamily:"'DM Mono',monospace",fontSize:11,marginTop:2}}>{darkMode?"Dark mode":"Light mode"}</div></div>
+          <div onClick={()=>setDarkMode(d=>!d)} style={{width:52,height:28,borderRadius:14,background:darkMode?accent:T.border,cursor:"pointer",position:"relative",transition:"background .3s",flexShrink:0}}>
+            <div style={{position:"absolute",top:3,left:darkMode?26:3,width:22,height:22,borderRadius:"50%",background:"#fff",transition:"left .3s",boxShadow:"0 1px 4px rgba(0,0,0,.3)"}}/>
+          </div>
+        </div>
+        <div>
+          <div style={{color:T.text,fontFamily:"'DM Mono',monospace",fontSize:13,marginBottom:10}}>Accent Colour</div>
+          <div style={{display:"grid",gridTemplateColumns:"repeat(6,1fr)",gap:8,marginBottom:12}}>
+            {ACCENT_PRESETS.map(p=>(
+              <div key={p.value} onClick={()=>setAccent(p.value)} style={{aspectRatio:"1",borderRadius:10,background:p.value,cursor:"pointer",border:`3px solid ${accent===p.value?"#fff":"transparent"}`,boxShadow:accent===p.value?`0 0 0 2px ${p.value}`:"none",transition:"all .15s"}}/>
+            ))}
+          </div>
+          <div style={{display:"flex",alignItems:"center",gap:10}}>
+            <div style={{color:T.muted,fontFamily:"'DM Mono',monospace",fontSize:11}}>Custom:</div>
+            <input type="color" value={accent} onChange={e=>setAccent(e.target.value)} style={{width:44,height:32,background:T.inputBg,border:`1px solid ${T.border}`,borderRadius:8,cursor:"pointer",padding:3}}/>
+            <div style={{fontFamily:"'DM Mono',monospace",fontSize:12,color:T.sub}}>{accent}</div>
+          </div>
+        </div>
+      </div>
+      <div style={CS()}>
+        <div style={LS}>Currency</div>
+        <select value={currency} onChange={e=>setCurrency(e.target.value)} style={SS}>
+          {CURRENCIES.map(c=><option key={c.code} value={c.code} style={{background:T.surface}}>{c.symbol} — {c.name} ({c.code})</option>)}
+        </select>
+        <div style={{fontFamily:"'DM Mono',monospace",fontSize:11,color:T.muted,marginTop:10}}>Symbol changes throughout the app. Exchange rates are not applied.</div>
+      </div>
+      <div style={CS()}>
+        <div style={LS}>Data</div>
+        <div style={{fontFamily:"'DM Mono',monospace",fontSize:11,color:T.muted,marginBottom:16}}>{transactions.length} transactions · {goals.length} goals · {investments.length} investments · {watchlist.length} watchlist items</div>
+        <button onClick={()=>{ if(window.confirm("Clear ALL data? This cannot be undone.")){ setTransactions([]); setBudgets(DEFAULT_BUDGETS); setGoals(DEFAULT_GOALS); setInvestments([]); }}}
+          style={{background:"transparent",border:`1px solid ${T.red}`,color:T.red,padding:"9px 16px",borderRadius:8,fontFamily:"'DM Mono',monospace",fontSize:12,cursor:"pointer"}}>Clear all data</button>
+      </div>
+      <div style={CS()}>
+        <div style={LS}>About</div>
+        <div style={{fontFamily:"'DM Serif Display',Georgia,serif",color:accent,fontSize:"1.1rem",marginBottom:4}}>Ledger</div>
+        <div style={{fontFamily:"'DM Mono',monospace",fontSize:11,color:T.muted,lineHeight:1.6}}>Personal finance tracker with live markets. Track income, expenses, budgets, savings goals, investments, and live gold/silver/stock prices.</div>
+      </div>
+    </div>
+  );
+
+  const pages = {dashboard:<Dashboard/>,transactions:<Transactions/>,budget:<Budget/>,savings:<Savings/>,portfolio:<Portfolio/>,markets:<Markets/>,settings:<Settings/>};
+
+  return (
+    <div style={{background:T.bg,minHeight:"100vh",fontFamily:"'DM Mono',monospace",color:T.sub,transition:"background .3s"}}>
+      <style>{`
+        @import url('https://fonts.googleapis.com/css2?family=DM+Serif+Display&family=DM+Mono:wght@300;400;500&display=swap');
+        *{box-sizing:border-box;margin:0;padding:0;}
+        input,select{outline:none!important;}
+        ::-webkit-scrollbar{width:4px;} ::-webkit-scrollbar-track{background:${T.bg};} ::-webkit-scrollbar-thumb{background:${T.border};border-radius:2px;}
+        @keyframes slideUp{from{opacity:0;transform:translateY(28px);}to{opacity:1;transform:translateY(0);}}
+        input[type=number]::-webkit-inner-spin-button,input[type=number]::-webkit-outer-spin-button{-webkit-appearance:none;}
+        a:hover{opacity:.8;}
+      `}</style>
+
+      {!isMobile&&(
+        <aside style={{position:"fixed",left:0,top:0,bottom:0,width:230,background:T.sidebar,borderRight:`1px solid ${T.border}`,display:"flex",flexDirection:"column",zIndex:100,transition:"background .3s"}}>
+          <div style={{padding:"26px 20px 22px",borderBottom:`1px solid ${T.border}`}}>
+            <div style={{display:"flex",alignItems:"center",gap:10}}>
+              <div style={{width:34,height:34,background:accent,borderRadius:9,display:"flex",alignItems:"center",justifyContent:"center",color:darkMode?"#080e18":"#fff",fontFamily:"'DM Serif Display',Georgia,serif",fontSize:"1.1rem",fontWeight:700}}>L</div>
+              <div><div style={{fontFamily:"'DM Serif Display',Georgia,serif",color:T.text,fontSize:"1.05rem"}}>Ledger</div><div style={{fontSize:10,color:T.muted,letterSpacing:".08em"}}>Personal Finance</div></div>
+            </div>
+          </div>
+          <nav style={{flex:1,padding:"10px 10px",overflowY:"auto"}}>
+            {TABS.map(t=>(
+              <button key={t.id} onClick={()=>setTab(t.id)} style={{display:"flex",alignItems:"center",gap:10,width:"100%",padding:"11px 12px",border:"none",background:tab===t.id?accent+"18":"transparent",cursor:"pointer",color:tab===t.id?T.text:T.muted,fontSize:13,fontFamily:"'DM Mono',monospace",borderRadius:8,textAlign:"left",marginBottom:2,position:"relative",transition:"all .15s"}}>
+                <span style={{color:tab===t.id?accent:"inherit",fontSize:"0.85rem"}}>{t.icon}</span>{t.label}
+                {tab===t.id&&<span style={{position:"absolute",right:0,top:"50%",transform:"translateY(-50%)",width:3,height:20,background:accent,borderRadius:"2px 0 0 2px"}}/>}
+              </button>
+            ))}
+          </nav>
+          <div style={{padding:"16px 20px",borderTop:`1px solid ${T.border}`}}>
+            <div style={LS}>Net Worth</div>
+            <div style={{fontFamily:"'DM Serif Display',Georgia,serif",color:accent,fontSize:"1.15rem"}}>{fmt(portVal+totalSaved)}</div>
+          </div>
+        </aside>
+      )}
+
+      <div style={{marginLeft:isMobile?0:230,paddingBottom:isMobile?80:0}}>
+        <header style={{padding:isMobile?"16px 16px 8px":"22px 28px 14px",display:"flex",justifyContent:"space-between",alignItems:"center",borderBottom:`1px solid ${T.border}`,background:T.bg,transition:"background .3s"}}>
+          <div>
+            <h1 style={{fontFamily:"'DM Serif Display',Georgia,serif",color:T.text,fontSize:isMobile?"1.25rem":"1.5rem",fontWeight:400}}>{TABS.find(t=>t.id===tab)?.label}</h1>
+            {!isMobile&&<div style={{fontSize:11,color:T.muted,marginTop:2}}>{now.toLocaleDateString("en-US",{weekday:"long",year:"numeric",month:"long",day:"numeric"})}</div>}
+          </div>
+          <div style={{display:"flex",alignItems:"center",gap:10}}>
+            {isMobile&&<div style={{fontFamily:"'DM Serif Display',Georgia,serif",color:accent,fontSize:"1rem"}}>{fmtS(portVal+totalSaved)}</div>}
+            {isMobile&&<button onClick={()=>setDarkMode(d=>!d)} style={{background:T.surface,border:`1px solid ${T.border}`,borderRadius:8,width:34,height:34,cursor:"pointer",display:"flex",alignItems:"center",justifyContent:"center",fontSize:"1rem"}}>{darkMode?"☀️":"🌙"}</button>}
+          </div>
+        </header>
+        <div style={{padding:isMobile?"14px 14px":"14px 28px 32px",maxWidth:isMobile?undefined:860}}>
+          {pages[tab]||<Dashboard/>}
+        </div>
+      </div>
+
+      {isMobile&&(
+        <nav style={{position:"fixed",bottom:0,left:0,right:0,background:T.sidebar,borderTop:`1px solid ${T.border}`,display:"flex",zIndex:100,paddingBottom:"env(safe-area-inset-bottom,4px)",transition:"background .3s",overflowX:"auto"}}>
+          {TABS.map(t=>(
+            <button key={t.id} onClick={()=>setTab(t.id)} style={{flex:"0 0 auto",minWidth:50,display:"flex",flexDirection:"column",alignItems:"center",justifyContent:"center",padding:"10px 6px 7px",border:"none",background:"transparent",cursor:"pointer",color:tab===t.id?accent:T.muted,transition:"color .15s",gap:3,position:"relative"}}>
+              {tab===t.id&&<div style={{position:"absolute",top:0,left:"50%",transform:"translateX(-50%)",width:24,height:2,background:accent,borderRadius:"0 0 2px 2px"}}/>}
+              <span style={{fontSize:"0.95rem"}}>{t.icon}</span>
+              <span style={{fontSize:8,fontFamily:"'DM Mono',monospace",letterSpacing:".02em",whiteSpace:"nowrap"}}>{t.label}</span>
+            </button>
+          ))}
+        </nav>
+      )}
+
+      <Modal open={showTx} onClose={()=>setShowTx(false)} title="Add Transaction">
+        <div style={{display:"flex",gap:8,marginBottom:16}}>
+          {["expense","income"].map(type=>(
+            <button key={type} onClick={()=>setTxF(p=>({...p,type,category:type==="income"?"Salary":"Food"}))}
+              style={{flex:1,padding:"10px",border:`1px solid ${txF.type===type?accent:T.border}`,borderRadius:8,background:txF.type===type?accent+"15":"transparent",color:txF.type===type?accent:T.muted,cursor:"pointer",fontFamily:"'DM Mono',monospace",fontSize:13}}>
+              {type==="income"?"↑ Income":"↓ Expense"}
+            </button>
+          ))}
+        </div>
+        <div style={{display:"flex",flexDirection:"column",gap:12}}>
+          <FI lbl={`Amount (${currencyInfo.symbol})`} type="number" val={txF.amount} fn={e=>setTxF(p=>({...p,amount:e.target.value}))} ph="0.00"/>
+          <FS lbl="Category" val={txF.category} fn={e=>setTxF(p=>({...p,category:e.target.value}))} opts={CATEGORIES[txF.type]}/>
+          <FI lbl="Date" type="date" val={txF.date} fn={e=>setTxF(p=>({...p,date:e.target.value}))}/>
+          <FI lbl="Description (optional)" val={txF.description} fn={e=>setTxF(p=>({...p,description:e.target.value}))} ph="e.g. Monthly rent"/>
+        </div>
+        <div style={{display:"flex",gap:10,marginTop:20}}><PBtn c="Save Transaction" fn={saveTx} full/><GBtn c="Cancel" fn={()=>setShowTx(false)}/></div>
+      </Modal>
+
+      <Modal open={showGoal} onClose={()=>setShowGoal(false)} title="New Savings Goal">
+        <div style={{display:"flex",flexDirection:"column",gap:12}}>
+          <FI lbl="Goal Name" val={goalF.name} fn={e=>setGoalF(p=>({...p,name:e.target.value}))} ph="e.g. New Car"/>
+          <FI lbl={`Target (${currencyInfo.symbol})`} type="number" val={goalF.target} fn={e=>setGoalF(p=>({...p,target:e.target.value}))} ph="10000"/>
+          <FI lbl={`Current Savings (${currencyInfo.symbol})`} type="number" val={goalF.current} fn={e=>setGoalF(p=>({...p,current:e.target.value}))} ph="0"/>
+          <div><div style={LS}>Accent Color</div><input type="color" value={goalF.color} onChange={e=>setGoalF(p=>({...p,color:e.target.value}))} style={{width:"100%",height:44,background:T.inputBg,border:`1px solid ${T.border}`,borderRadius:8,cursor:"pointer",padding:4}}/></div>
+        </div>
+        <div style={{display:"flex",gap:10,marginTop:20}}><PBtn c="Save Goal" fn={saveGoal} full/><GBtn c="Cancel" fn={()=>setShowGoal(false)}/></div>
+      </Modal>
+
+      <Modal open={showInv} onClose={()=>setShowInv(false)} title="Add Investment Position">
+        <div style={{display:"flex",flexDirection:"column",gap:12}}>
+          <FI lbl="Company / Asset Name" val={invF.name} fn={e=>setInvF(p=>({...p,name:e.target.value}))} ph="Apple Inc."/>
+          <FI lbl="Ticker (optional)" val={invF.ticker} fn={e=>setInvF(p=>({...p,ticker:e.target.value}))} ph="AAPL"/>
+          <div style={{display:"grid",gridTemplateColumns:"1fr 1fr",gap:12}}>
+            <FI lbl="Shares" type="number" val={invF.shares} fn={e=>setInvF(p=>({...p,shares:e.target.value}))} ph="10"/>
+            <FI lbl={`Avg. Price (${currencyInfo.symbol})`} type="number" val={invF.avgPrice} fn={e=>setInvF(p=>({...p,avgPrice:e.target.value}))} ph="150"/>
+          </div>
+          <FI lbl={`Current Price (${currencyInfo.symbol})`} type="number" val={invF.currentPrice} fn={e=>setInvF(p=>({...p,currentPrice:e.target.value}))} ph="175"/>
+        </div>
+        <div style={{display:"flex",gap:10,marginTop:20}}><PBtn c="Save Position" fn={saveInv} full/><GBtn c="Cancel" fn={()=>setShowInv(false)}/></div>
+      </Modal>
+    </div>
+  );
+}
+
+const root = ReactDOM.createRoot(document.getElementById('root'));
+root.render(React.createElement(App));
+</script>
+<script>if("serviceWorker" in navigator) navigator.serviceWorker.register("/sw.js");</script>
+</body>
+</html>
